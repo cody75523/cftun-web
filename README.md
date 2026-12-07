@@ -35,7 +35,7 @@
 镜像通过多阶段构建内置了对应 CPU 架构的官方 `cloudflared`，支持 `linux/amd64` 与 `linux/arm64`，启动即用：
 
 ```bash
-git clone https://github.com/<your-username>/cftun-web.git
+git clone https://github.com/cody75523/cftun-web.git
 cd cftun-web
 docker compose up -d --build
 ```
