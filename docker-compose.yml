@@ -8,8 +8,15 @@ services:
     #   dockerfile: Dockerfile
     container_name: cftun-web
     restart: unless-stopped
-    ports:
-      - "18787:18787"
+    # 推荐（Linux / ARM / NAS）：使用 host 网络模式，Tunnel 路由可直接填写 http://127.0.0.1:<端口>
+    # 穿透本机服务以及其他已映射宿主机端口的 Docker 容器，不受 Docker 虚拟网段防火墙限制
+    network_mode: host
+    # 如在 Windows / macOS Docker Desktop 上运行，请注释掉上面的 network_mode: host，
+    # 取消下面 ports 与 extra_hosts 的注释，并在 Tunnel 路由中填写 http://host.docker.internal:<端口>：
+    # ports:
+    #   - "18787:18787"
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
     environment:
       - CF_PANEL_ADDR=0.0.0.0:18787
       - CF_PANEL_DATA=/app/data
@@ -27,9 +34,3 @@ services:
       # - CF_TUNNEL_PROTOCOL=http2
     volumes:
       - ./data:/app/data
-    # 允许在 Tunnel 路由中通过 http://host.docker.internal:<端口> 访问宿主机服务
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    # 如果部署在 Linux 上且希望直接用 http://127.0.0.1:<端口> 转发宿主机服务，
-    # 可以取消下面注释并注释掉上面的 ports 与 extra_hosts：
-    # network_mode: host

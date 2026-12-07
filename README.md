@@ -58,9 +58,10 @@ docker compose up -d
 | `CF_TUNNEL_TOKEN` | 可选，直接注册并随容器自启一条本机 `cloudflared` 隧道（含健康自愈） |
 | `CF_TUNNEL_NAME` / `CF_TUNNEL_PROTOCOL` | 可选，上述自启隧道的名称与协议（默认 `http2`） |
 
-**穿透宿主机服务的两种方式：**
-1. **默认桥接模式**：`docker-compose.yml` 已配置 `host.docker.internal:host-gateway`，在 Tunnel 域名映射的 Service 中填 `http://host.docker.internal:<宿主机端口>` 即可。
-2. **Linux Host 网络模式**：将 `docker-compose.yml` 改为 `network_mode: host`（并注释掉 `ports` 和 `extra_hosts`），即可直接填 `http://127.0.0.1:<宿主机端口>`。
+**穿透宿主机服务及其他 Docker 容器（重要）：**
+1. **Linux / ARM / NAS（默认推荐 `network_mode: host`）**：`docker-compose.yml` 默认已开启 `network_mode: host`，Tunnel 域名映射的 Service **直接填 `http://127.0.0.1:<宿主机端口>`** 即可，无论是本机直接运行的服务，还是其他通过 `-p` 映射了宿主机端口的 Docker 容器都能直接打通，不受 Docker 网段防火墙拦截。
+2. **穿透未映射端口的内部 Docker 容器**：如果目标容器只开在容器内部网络（未映射端口到宿主机），让 `cftun-web` 与目标容器加入同一个 Docker `networks:`，并在 Service 中填 `http://<目标容器名>:<容器内部端口>`。
+3. **Windows / macOS Docker Desktop**：不支持完整 Linux `network_mode: host`，请按 `docker-compose.yml` 注释改用 `ports` + `extra_hosts`，并在 Service 中填 `http://host.docker.internal:<宿主机端口>`。
 
 **本地自行构建多架构镜像（可选）：**
 ```bash
