@@ -98,6 +98,8 @@ export interface SyncResult {
 export interface ServiceProbeResult {
   reachable: boolean
   protocol: string
+  detectedScheme?: string
+  suggestNoTLSVerify?: boolean
   target: string
   statusCode?: number
   latencyMs: number

@@ -90,10 +90,10 @@ export const api = {
     request<{ network: NetworkStatus; runners: RunnerSnapshot[] }>('/api/health/check-now', {
       method: 'POST',
     }),
-  probeService: (service: string, noTLSVerify = false) =>
+  probeService: (service: string, noTLSVerify = false, autoDetect = true) =>
     request<ServiceProbeResult>('/api/tools/probe-service', {
       method: 'POST',
-      body: JSON.stringify({ service, noTLSVerify }),
+      body: JSON.stringify({ service, noTLSVerify, autoDetect }),
     }),
 
   // Settings

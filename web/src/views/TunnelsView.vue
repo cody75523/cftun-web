@@ -29,10 +29,71 @@ const showCreateModal = ref(false)
 const newTunnelName = ref('')
 const creating = ref(false)
 
+type ServiceScheme = 'http' | 'https' | 'tcp' | 'ssh' | 'rdp' | 'smb' | 'custom'
+
+interface EditableIngressRule {
+  hostname: string
+  path: string
+  scheme: ServiceScheme
+  target: string
+  noTLSVerify: boolean
+}
+
+const serviceSchemes: { value: ServiceScheme; label: string; placeholder: string }[] = [
+  { value: 'http', label: 'HTTP', placeholder: '例如: 127.0.0.1:8080' },
+  { value: 'https', label: 'HTTPS', placeholder: '例如: 127.0.0.1:8443' },
+  { value: 'tcp', label: 'TCP', placeholder: '例如: 127.0.0.1:3306' },
+  { value: 'ssh', label: 'SSH', placeholder: '例如: 127.0.0.1:22' },
+  { value: 'rdp', label: 'RDP', placeholder: '例如: 127.0.0.1:3389' },
+  { value: 'smb', label: 'SMB', placeholder: '例如: 127.0.0.1:445' },
+  { value: 'custom', label: '自定义', placeholder: '例如: unix:/var/run/app.sock' },
+]
+
+const knownSchemes = new Set<ServiceScheme>(['http', 'https', 'tcp', 'ssh', 'rdp', 'smb'])
+
+function parseServiceField(raw: string): { scheme: ServiceScheme; target: string } {
+  const s = (raw || '').trim()
+  if (!s) return { scheme: 'http', target: '' }
+  const m = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/)
+  if (m) {
+    const proto = m[1].toLowerCase() as ServiceScheme
+    if (knownSchemes.has(proto)) {
+      return { scheme: proto, target: m[2] }
+    }
+  }
+  return { scheme: 'custom', target: s }
+}
+
+function composeServiceField(rule: EditableIngressRule): string {
+  const t = rule.target.trim()
+  if (!t) return ''
+  if (rule.scheme === 'custom') return t
+  return `${rule.scheme}://${t.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '')}`
+}
+
+function getSchemePlaceholder(scheme: ServiceScheme): string {
+  return serviceSchemes.find((s) => s.value === scheme)?.placeholder || '例如: 127.0.0.1:8080'
+}
+
+function getClientAccessCmd(rule: EditableIngressRule): string {
+  const host = rule.hostname.trim()
+  if (!host) return ''
+  if (rule.scheme === 'ssh') {
+    return `cloudflared access ssh --hostname ${host}`
+  }
+  if (rule.scheme === 'tcp' || rule.scheme === 'rdp' || rule.scheme === 'smb') {
+    const portMatch = rule.target.match(/:(\d+)$/)
+    const fallbackPort = rule.scheme === 'rdp' ? '3389' : rule.scheme === 'smb' ? '445' : '13306'
+    const localPort = portMatch ? portMatch[1] : fallbackPort
+    return `cloudflared access tcp --hostname ${host} --url 127.0.0.1:${localPort}`
+  }
+  return ''
+}
+
 // Ingress config modal
 const showIngressModal = ref(false)
 const activeTunnel = ref<Tunnel | null>(null)
-const ingressRules = ref<IngressRule[]>([])
+const ingressRules = ref<EditableIngressRule[]>([])
 const syncDns = ref(true)
 const savingIngress = ref(false)
 const syncResults = ref<SyncResult[]>([])
@@ -144,14 +205,16 @@ async function openIngress(t: Tunnel) {
     // Exclude trailing catch-all rule from editable rows
     ingressRules.value = raw
       .filter((r) => Boolean(r.hostname || r.path))
-      .map((r) => ({
-        hostname: r.hostname || '',
-        path: r.path || '',
-        service: r.service || '',
-        originRequest: {
+      .map((r) => {
+        const parsed = parseServiceField(r.service || '')
+        return {
+          hostname: r.hostname || '',
+          path: r.path || '',
+          scheme: parsed.scheme,
+          target: parsed.target,
           noTLSVerify: r.originRequest?.noTLSVerify || false,
-        },
-      }))
+        }
+      })
     if (ingressRules.value.length === 0) {
       addIngressRow()
     }
@@ -166,9 +229,24 @@ function addIngressRow() {
   ingressRules.value.push({
     hostname: '',
     path: '',
-    service: '',
-    originRequest: { noTLSVerify: false },
+    scheme: 'http',
+    target: '',
+    noTLSVerify: false,
   })
+}
+
+function onTargetInput(idx: number) {
+  clearProbeResult(idx)
+  const rule = ingressRules.value[idx]
+  if (!rule || rule.scheme === 'custom') return
+  const m = rule.target.trim().match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/)
+  if (m) {
+    const proto = m[1].toLowerCase() as ServiceScheme
+    if (knownSchemes.has(proto)) {
+      rule.scheme = proto
+      rule.target = m[2]
+    }
+  }
 }
 
 function removeIngressRow(idx: number) {
@@ -184,15 +262,26 @@ function clearProbeResult(idx: number) {
   }
 }
 
-async function testIngressService(idx: number) {
+async function testIngressService(idx: number, autoDetect = true) {
   const rule = ingressRules.value[idx]
-  if (!rule || !rule.service?.trim()) {
+  const fullService = rule ? composeServiceField(rule) : ''
+  if (!fullService) {
     notify('请先填写内网服务地址再测试', 'warn')
     return
   }
   probingIdx.value = idx
   try {
-    const res = await api.probeService(rule.service.trim(), Boolean(rule.originRequest?.noTLSVerify))
+    const res = await api.probeService(
+      fullService,
+      rule.scheme === 'https' && Boolean(rule.noTLSVerify),
+      autoDetect && rule.scheme !== 'custom',
+    )
+    if (res.reachable && res.detectedScheme && knownSchemes.has(res.detectedScheme as ServiceScheme)) {
+      rule.scheme = res.detectedScheme as ServiceScheme
+      if (res.detectedScheme === 'https' && res.suggestNoTLSVerify) {
+        rule.noTLSVerify = true
+      }
+    }
     probeResults.value = {
       ...probeResults.value,
       [idx]: res,
@@ -202,8 +291,8 @@ async function testIngressService(idx: number) {
       ...probeResults.value,
       [idx]: {
         reachable: false,
-        protocol: '',
-        target: rule.service,
+        protocol: rule.scheme,
+        target: fullService,
         latencyMs: 0,
         message: err.message || '检测失败',
       },
@@ -213,19 +302,29 @@ async function testIngressService(idx: number) {
   }
 }
 
+function onTargetBlur(idx: number) {
+  const rule = ingressRules.value[idx]
+  if (!rule || rule.scheme === 'custom' || probeResults.value[idx]) return
+  const t = rule.target.trim()
+  // Automatically detect protocol when user finishes typing a host:port
+  if (t.includes(':') && /:\d+$/.test(t)) {
+    testIngressService(idx, true)
+  }
+}
+
 async function saveIngress() {
   if (!activeTunnel.value) return
   savingIngress.value = true
   syncResults.value = []
   try {
-    const payload = ingressRules.value
-      .filter((r) => r.hostname?.trim() && r.service?.trim())
+    const payload: IngressRule[] = ingressRules.value
       .map((r) => ({
-        hostname: r.hostname?.trim(),
-        path: r.path?.trim() || undefined,
-        service: r.service.trim(),
-        originRequest: r.originRequest?.noTLSVerify ? { noTLSVerify: true } : undefined,
+        hostname: r.hostname.trim(),
+        path: r.path.trim() || undefined,
+        service: composeServiceField(r),
+        originRequest: r.scheme === 'https' && r.noTLSVerify ? { noTLSVerify: true } : undefined,
       }))
+      .filter((r) => Boolean(r.hostname && r.service))
     const res = await api.updateTunnelConfig(activeTunnel.value.id, payload, syncDns.value)
     syncResults.value = res.syncResults || []
     notify('Tunnel 路由规则已保存并下发至 Cloudflare', 'success')
@@ -489,7 +588,7 @@ function tunnelStatusBadge(status: string) {
       v-if="showIngressModal && activeTunnel"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
     >
-      <div class="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+      <div class="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div class="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
             <h3 class="text-base font-semibold text-white">
@@ -510,7 +609,7 @@ function tunnelStatusBadge(status: string) {
             :key="idx"
             class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center rounded-lg border border-slate-800 bg-slate-950/60 p-3"
           >
-            <div class="md:col-span-4">
+            <div class="md:col-span-3">
               <label class="block text-[11px] text-slate-500 mb-1">公网域名 (Hostname)</label>
               <input
                 v-model="rule.hostname"
@@ -522,53 +621,81 @@ function tunnelStatusBadge(status: string) {
               <label class="block text-[11px] text-slate-500 mb-1">路径 (可选)</label>
               <input
                 v-model="rule.path"
+                :disabled="rule.scheme !== 'http' && rule.scheme !== 'https' && rule.scheme !== 'custom'"
                 placeholder="例如: /api"
-                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
+                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 disabled:opacity-40 focus:border-orange-500 focus:outline-none"
               />
             </div>
-            <div class="md:col-span-4">
-              <label class="block text-[11px] text-slate-500 mb-1">内网服务地址 (Service)</label>
+            <div class="md:col-span-5">
+              <label class="block text-[11px] text-slate-500 mb-1">协议与内网服务地址 (Service)</label>
               <div class="flex items-center gap-1.5">
+                <select
+                  v-model="rule.scheme"
+                  @change="clearProbeResult(idx)"
+                  class="rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs font-medium text-orange-300 focus:border-orange-500 focus:outline-none shrink-0"
+                >
+                  <option v-for="s in serviceSchemes" :key="s.value" :value="s.value">
+                    {{ s.label }}
+                  </option>
+                </select>
                 <input
-                  v-model="rule.service"
-                  @input="clearProbeResult(idx)"
-                  placeholder="例如: http://127.0.0.1:8080"
+                  v-model="rule.target"
+                  @input="onTargetInput(idx)"
+                  @blur="onTargetBlur(idx)"
+                  :placeholder="getSchemePlaceholder(rule.scheme)"
                   class="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
                 />
                 <button
                   type="button"
-                  @click="testIngressService(idx)"
+                  @click="testIngressService(idx, true)"
                   :disabled="probingIdx === idx"
-                  title="检测该内网地址和端口是否可连通"
+                  title="自动识别后台端口协议并检测连通性"
                   class="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] text-slate-200 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50 shrink-0 transition"
                 >
                   <Activity class="h-3.5 w-3.5" :class="{ 'animate-pulse text-sky-400': probingIdx === idx }" />
-                  {{ probingIdx === idx ? '检测中' : '测通' }}
+                  {{ probingIdx === idx ? '识别中' : '智能测通' }}
                 </button>
               </div>
             </div>
             <div class="md:col-span-2 flex items-center justify-between md:justify-end gap-2 pt-4 md:pt-4">
-              <label class="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer" title="跳过源站 HTTPS 证书校验">
+              <label
+                v-if="rule.scheme === 'https'"
+                class="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer"
+                title="跳过源站 HTTPS 证书校验"
+              >
                 <input
+                  v-model="rule.noTLSVerify"
                   type="checkbox"
-                  :checked="rule.originRequest?.noTLSVerify"
-                  @change="
-                    rule.originRequest = {
-                      ...rule.originRequest,
-                      noTLSVerify: ($event.target as HTMLInputElement).checked,
-                    };
-                    clearProbeResult(idx)
-                  "
+                  @change="clearProbeResult(idx)"
                   class="accent-orange-500"
                 />
                 忽略TLS
               </label>
+              <span v-else class="text-[11px] text-slate-600 uppercase font-mono">{{ rule.scheme }}</span>
               <button
                 @click="removeIngressRow(idx)"
                 class="rounded p-1 text-rose-400 hover:bg-rose-500/15"
                 title="移除规则"
               >
                 <Trash2 class="h-4 w-4" />
+              </button>
+            </div>
+            <!-- Non-HTTP client connect helper -->
+            <div
+              v-if="getClientAccessCmd(rule)"
+              class="md:col-span-12 rounded-md border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span class="truncate">
+                客户端连接命令：<code class="text-sky-300">{{ getClientAccessCmd(rule) }}</code>
+              </span>
+              <button
+                type="button"
+                @click="copyText(`access-${idx}`, getClientAccessCmd(rule))"
+                class="inline-flex items-center gap-1 text-orange-400 hover:text-orange-300 shrink-0"
+              >
+                <Check v-if="copiedKey === `access-${idx}`" class="h-3 w-3" />
+                <Copy v-else class="h-3 w-3" />
+                {{ copiedKey === `access-${idx}` ? '已复制' : '复制命令' }}
               </button>
             </div>
             <div
