@@ -1,25 +1,33 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   Activity,
   Cloud,
   Globe,
   LayoutDashboard,
+  LogOut,
   Radio,
   Server,
   Settings,
+  User,
   Wifi,
   WifiOff,
 } from 'lucide-vue-next'
 import { usePanel } from './composables/usePanel'
+import LoginView from './views/LoginView.vue'
 import DashboardView from './views/DashboardView.vue'
 import LocalRunnersView from './views/LocalRunnersView.vue'
 import TunnelsView from './views/TunnelsView.vue'
 import DnsView from './views/DnsView.vue'
 import SettingsView from './views/SettingsView.vue'
 
-const { state, toasts, refreshOverview, connectSSE, disconnectSSE } = usePanel()
+const { state, toasts, checkAuthStatus, logout, refreshOverview, connectSSE, disconnectSSE } =
+  usePanel()
 const currentTab = ref<'dashboard' | 'runners' | 'tunnels' | 'dns' | 'settings'>('dashboard')
+
+const needsLoginScreen = computed(
+  () => state.auth.needsSetup || (state.auth.enabled && !state.auth.authenticated),
+)
 
 const navItems = [
   { id: 'dashboard', label: '运行总览', icon: LayoutDashboard },
@@ -33,9 +41,16 @@ function navigate(tab: string) {
   currentTab.value = tab as any
 }
 
-onMounted(async () => {
+async function enterDashboard() {
   await refreshOverview()
   connectSSE()
+}
+
+onMounted(async () => {
+  await checkAuthStatus()
+  if (!needsLoginScreen.value) {
+    await enterDashboard()
+  }
 })
 
 onUnmounted(() => {
@@ -44,7 +59,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row">
+  <!-- Checking auth state -->
+  <div
+    v-if="!state.auth.checked"
+    class="min-h-screen bg-slate-950 flex items-center justify-center text-sm text-slate-400"
+  >
+    正在验证会话状态...
+  </div>
+
+  <!-- Login / First-time Setup -->
+  <LoginView v-else-if="needsLoginScreen" @authenticated="enterDashboard" />
+
+  <!-- Main Dashboard -->
+  <div v-else class="min-h-screen bg-slate-950 text-slate-100 flex flex-col md:flex-row">
     <!-- Sidebar -->
     <aside class="w-full md:w-64 border-b md:border-b-0 md:border-r border-slate-800/90 bg-slate-900/60 flex flex-col shrink-0">
       <div class="flex items-center gap-3 px-5 py-4 border-b border-slate-800/80">
@@ -110,6 +137,23 @@ onUnmounted(() => {
             {{ state.health.enabled ? '运行中' : '已关闭' }}
           </span>
         </div>
+        <div
+          v-if="state.auth.enabled"
+          class="pt-2.5 mt-1 border-t border-slate-800/80 flex items-center justify-between"
+        >
+          <span class="text-slate-300 flex items-center gap-1.5 truncate">
+            <User class="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <span class="truncate">{{ state.auth.username || 'admin' }}</span>
+          </span>
+          <button
+            @click="logout"
+            class="inline-flex items-center gap-1 rounded px-2 py-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300 transition"
+            title="退出登录"
+          >
+            <LogOut class="h-3.5 w-3.5" />
+            退出
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -123,22 +167,22 @@ onUnmounted(() => {
         <SettingsView v-else-if="currentTab === 'settings'" />
       </div>
     </main>
+  </div>
 
-    <!-- Toast Notifications -->
-    <div class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm">
-      <div
-        v-for="t in toasts"
-        :key="t.id"
-        class="rounded-xl border px-4 py-3 text-sm shadow-xl backdrop-blur-md transition"
-        :class="{
-          'border-emerald-500/40 bg-emerald-950/90 text-emerald-100': t.type === 'success',
-          'border-rose-500/40 bg-rose-950/90 text-rose-100': t.type === 'error',
-          'border-amber-500/40 bg-amber-950/90 text-amber-100': t.type === 'warn',
-          'border-slate-700 bg-slate-900/95 text-slate-100': t.type === 'info',
-        }"
-      >
-        {{ t.message }}
-      </div>
+  <!-- Toast Notifications -->
+  <div class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-sm">
+    <div
+      v-for="t in toasts"
+      :key="t.id"
+      class="rounded-xl border px-4 py-3 text-sm shadow-xl backdrop-blur-md transition"
+      :class="{
+        'border-emerald-500/40 bg-emerald-950/90 text-emerald-100': t.type === 'success',
+        'border-rose-500/40 bg-rose-950/90 text-rose-100': t.type === 'error',
+        'border-amber-500/40 bg-amber-950/90 text-amber-100': t.type === 'warn',
+        'border-slate-700 bg-slate-900/95 text-slate-100': t.type === 'info',
+      }"
+    >
+      {{ t.message }}
     </div>
   </div>
 </template>

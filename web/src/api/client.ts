@@ -15,8 +15,15 @@ import type {
   Zone,
 } from '../types'
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(fn: () => void) {
+  unauthorizedHandler = fn
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const res = await fetch(url, {
+    credentials: 'same-origin',
     headers: {
       'Content-Type': 'application/json',
       ...(options.headers || {}),
@@ -32,6 +39,9 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
       data = { error: text }
     }
   }
+  if (res.status === 401 && !url.startsWith('/api/auth/')) {
+    unauthorizedHandler?.()
+  }
   if (!res.ok) {
     throw new Error(data?.error || `请求失败 (HTTP ${res.status})`)
   }
@@ -39,6 +49,40 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Auth
+  authStatus: () =>
+    request<{
+      enabled: boolean
+      needsSetup: boolean
+      authenticated: boolean
+      username: string
+    }>('/api/auth/status'),
+  authSetup: (username: string, password: string) =>
+    request<{ ok: boolean; username: string }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  authLogin: (username: string, password: string) =>
+    request<{ ok: boolean; username: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  authLogout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  authUpdatePassword: (payload: {
+    currentPassword: string
+    newUsername: string
+    newPassword: string
+  }) =>
+    request<{ ok: boolean; username: string }>('/api/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  authToggle: (enabled: boolean, currentPassword: string) =>
+    request<{ ok: boolean; enabled: boolean }>('/api/auth/toggle', {
+      method: 'PUT',
+      body: JSON.stringify({ enabled, currentPassword }),
+    }),
+
   // System & Overview
   getOverview: () => request<OverviewResponse>('/api/system/overview'),
   checkHealthNow: () =>

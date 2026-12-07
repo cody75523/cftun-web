@@ -1,5 +1,5 @@
 import { reactive, ref } from 'vue'
-import { api } from '../api/client'
+import { api, setUnauthorizedHandler } from '../api/client'
 import type {
   CloudflaredInfo,
   HealthConfig,
@@ -19,6 +19,13 @@ export interface ToastItem {
 const state = reactive({
   loading: false,
   sseConnected: false,
+  auth: {
+    checked: false,
+    enabled: true,
+    needsSetup: false,
+    authenticated: false,
+    username: '',
+  },
   network: {
     online: true,
     checkedAt: '',
@@ -57,6 +64,38 @@ export function notify(message: string, type: ToastItem['type'] = 'info') {
     toasts.value = toasts.value.filter((t) => t.id !== id)
   }, 4000)
 }
+
+export async function checkAuthStatus() {
+  try {
+    const res = await api.authStatus()
+    state.auth.enabled = res.enabled
+    state.auth.needsSetup = res.needsSetup
+    state.auth.authenticated = res.authenticated
+    state.auth.username = res.username || ''
+  } catch (err: any) {
+    notify(err.message || '检查登录状态失败', 'error')
+  } finally {
+    state.auth.checked = true
+  }
+}
+
+export async function logout() {
+  try {
+    await api.authLogout()
+  } catch {}
+  disconnectSSE()
+  state.auth.authenticated = false
+  state.auth.username = ''
+  notify('已退出登录', 'info')
+}
+
+setUnauthorizedHandler(() => {
+  if (state.auth.authenticated) {
+    disconnectSSE()
+    state.auth.authenticated = false
+    notify('登录状态已失效，请重新登录', 'warn')
+  }
+})
 
 export async function refreshOverview() {
   state.loading = true
@@ -148,6 +187,8 @@ export function usePanel() {
     state,
     toasts,
     notify,
+    checkAuthStatus,
+    logout,
     refreshOverview,
     connectSSE,
     disconnectSSE,

@@ -48,12 +48,22 @@ type HealthConfig struct {
 	ProbeTargets              []string `json:"probeTargets"`              // TCP host:port targets for internet connectivity
 }
 
+// AuthConfig stores web panel login credentials and session signing key.
+type AuthConfig struct {
+	Enabled       bool      `json:"enabled"`
+	Username      string    `json:"username"`
+	PasswordHash  string    `json:"passwordHash,omitempty"`
+	SessionSecret string    `json:"sessionSecret,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+}
+
 // Config is the root persisted configuration document.
 type Config struct {
 	ActiveProfileID string              `json:"activeProfileId"`
 	Profiles        []Profile           `json:"profiles"`
 	CloudflaredPath string              `json:"cloudflaredPath"`
 	Health          HealthConfig        `json:"health"`
+	Auth            AuthConfig          `json:"auth"`
 	Runners         []LocalRunnerConfig `json:"runners"`
 }
 
@@ -79,12 +89,23 @@ func DefaultConfig() Config {
 	return Config{
 		Profiles: []Profile{},
 		Health:   DefaultHealthConfig(),
-		Runners:  []LocalRunnerConfig{},
+		Auth: AuthConfig{
+			Enabled:       true,
+			Username:      "admin",
+			SessionSecret: NewSecret(32),
+		},
+		Runners: []LocalRunnerConfig{},
 	}
 }
 
 func NewID() string {
 	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func NewSecret(numBytes int) string {
+	b := make([]byte, numBytes)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
@@ -155,6 +176,16 @@ func normalizeConfig(cfg *Config) {
 	}
 	if len(cfg.Health.ProbeTargets) == 0 {
 		cfg.Health.ProbeTargets = def.ProbeTargets
+	}
+	if cfg.Auth.Username == "" {
+		cfg.Auth.Username = "admin"
+	}
+	if cfg.Auth.SessionSecret == "" {
+		cfg.Auth.SessionSecret = NewSecret(32)
+	}
+	// If existing config predates Auth feature (no PasswordHash yet), default Enabled to true so setup triggers.
+	if cfg.Auth.PasswordHash == "" && cfg.Auth.UpdatedAt.IsZero() {
+		cfg.Auth.Enabled = true
 	}
 }
 
@@ -299,6 +330,26 @@ func (s *Store) UpdateHealthConfig(hc HealthConfig) (HealthConfig, error) {
 	out := s.cfg.Health
 	out.ProbeTargets = append([]string(nil), s.cfg.Health.ProbeTargets...)
 	return out, nil
+}
+
+func (s *Store) GetAuthConfig() AuthConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg.Auth
+}
+
+func (s *Store) UpdateAuthConfig(auth AuthConfig) (AuthConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	auth.UpdatedAt = time.Now()
+	if auth.SessionSecret == "" {
+		auth.SessionSecret = NewSecret(32)
+	}
+	s.cfg.Auth = auth
+	if err := s.saveLocked(); err != nil {
+		return AuthConfig{}, err
+	}
+	return s.cfg.Auth, nil
 }
 
 func (s *Store) UpsertRunner(r LocalRunnerConfig) (LocalRunnerConfig, error) {

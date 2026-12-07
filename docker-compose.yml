@@ -12,6 +12,9 @@ services:
       - CF_PANEL_ADDR=0.0.0.0:18787
       - CF_PANEL_DATA=/app/data
       - TZ=Asia/Shanghai
+      # 可选：首次启动预设管理员账号密码（不填则首次打开网页引导设置）
+      # - CF_PANEL_USER=admin
+      # - CF_PANEL_PASS=your_strong_password
     volumes:
       - ./data:/app/data
     # 允许在 Tunnel 路由中通过 http://host.docker.internal:<端口> 访问宿主机服务

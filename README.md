@@ -22,6 +22,9 @@
     2. **检测到网络从断开恢复后**，立即重新拉起已退出的隧道，并在可配置等待窗口内检测正在运行的隧道 `/ready` 状态，若连接僵死自动强制重启重建干净隧道；
     3. 在线状态下定时探测 `cloudflared` 本地 `--metrics` 端口的 `/ready` 与 `cloudflared_tunnel_ha_connections`，连续异常达到阈值自动自愈重启。
   - **实时运行日志终端**：基于 SSE 推送，支持关键词过滤、自动滚底与 Token 自动脱敏。
+- **面板登录验证与安全保护**
+  - 首次启动自动引导设置管理员账号密码（也支持通过环境变量 `CF_PANEL_USER` / `CF_PANEL_PASS` 预设，忘记密码可运行 `cf-panel -reset-password` 重置）。
+  - 密码采用加盐 PBKDF2-HMAC-SHA256 哈希存储，全站 API 与 SSE 日志流基于 `HttpOnly` 签名 Cookie 保护，登录接口内置按 IP 防爆破限流。
 - **多账号与智能 Account ID 识别**
   - 支持保存并切换多个 Cloudflare API 账号配置（本地持久化在 `data/config.json`，前端脱敏展示）。
   - 验证或保存 Token 时自动调用 `/accounts` 并支持从 `/zones` 兜底提取 Account ID，同时兼容 User API Token 与 Account API Token。

@@ -59,6 +59,7 @@ func main() {
 	defaultData := envOrDefault("CF_PANEL_DATA", "./data")
 	addr := flag.String("addr", defaultAddr, "HTTP listen address (e.g. 127.0.0.1:18787 or 0.0.0.0:18787)")
 	dataDir := flag.String("data", defaultData, "Directory for storing local configuration")
+	resetPwd := flag.Bool("reset-password", false, "Reset admin password so you can set a new one via web UI")
 	flag.Parse()
 
 	explicitAddr := strings.TrimSpace(os.Getenv("CF_PANEL_ADDR")) != ""
@@ -73,15 +74,43 @@ func main() {
 		absData = *dataDir
 	}
 
+	st, err := store.New(absData)
+	if err != nil {
+		log.Fatalf("初始化配置存储失败: %v", err)
+	}
+
+	if *resetPwd {
+		auth := st.GetAuthConfig()
+		auth.Enabled = true
+		auth.PasswordHash = ""
+		auth.SessionSecret = store.NewSecret(32)
+		if _, err := st.UpdateAuthConfig(auth); err != nil {
+			log.Fatalf("重置密码失败: %v", err)
+		}
+		fmt.Println("已重置管理员密码，启动后打开网页即可重新设置。")
+		return
+	}
+
+	// Optional headless credential bootstrap via CF_PANEL_USER / CF_PANEL_PASS env vars
+	if envPass := os.Getenv("CF_PANEL_PASS"); envPass != "" {
+		auth := st.GetAuthConfig()
+		if auth.PasswordHash == "" {
+			envUser := envOrDefault("CF_PANEL_USER", "admin")
+			if hash, err := server.HashPassword(envPass); err == nil {
+				_, _ = st.UpdateAuthConfig(store.AuthConfig{
+					Enabled:       true,
+					Username:      envUser,
+					PasswordHash:  hash,
+					SessionSecret: store.NewSecret(32),
+				})
+				log.Printf("已通过环境变量初始化管理员账号: %s", envUser)
+			}
+		}
+	}
+
 	ln, err := listenWithFallback(*addr, explicitAddr)
 	if err != nil {
 		log.Fatalf("HTTP 服务启动失败: %v", err)
-	}
-
-	st, err := store.New(absData)
-	if err != nil {
-		_ = ln.Close()
-		log.Fatalf("初始化配置存储失败: %v", err)
 	}
 
 	mgr := runner.NewManager(st)

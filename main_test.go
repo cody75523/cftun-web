@@ -42,11 +42,19 @@ func TestEmbeddedStaticAndAPIIntegration(t *testing.T) {
 		t.Fatalf("expected 200 for SPA fallback, got %d", rec.Code)
 	}
 
-	// 3. API overview endpoint
-	req = httptest.NewRequest(http.MethodGet, "/api/system/overview", nil)
+	// 3. Public healthz endpoint
+	req = httptest.NewRequest(http.MethodGet, "/api/healthz", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for /api/system/overview, got %d", rec.Code)
+		t.Fatalf("expected 200 for /api/healthz, got %d", rec.Code)
+	}
+
+	// 4. Protected API returns 401 before login
+	req = httptest.NewRequest(http.MethodGet, "/api/system/overview", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauthenticated /api/system/overview, got %d", rec.Code)
 	}
 }

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
   Save,
@@ -41,6 +42,16 @@ const savingHealth = ref(false)
 
 const healthForm = ref<HealthConfig>({ ...state.health })
 const probeTargetsText = ref('')
+
+// Panel Auth Security Form
+const authForm = ref({
+  currentPassword: '',
+  newUsername: state.auth.username || 'admin',
+  newPassword: '',
+  confirmPassword: '',
+})
+const savingAuth = ref(false)
+const togglingAuth = ref(false)
 
 async function loadSettings() {
   try {
@@ -211,6 +222,48 @@ async function saveHealthConfig() {
     notify(err.message, 'error')
   } finally {
     savingHealth.value = false
+  }
+}
+
+async function saveAuthCredentials() {
+  if (authForm.value.newPassword && authForm.value.newPassword !== authForm.value.confirmPassword) {
+    notify('两次输入的新密码不一致', 'error')
+    return
+  }
+  savingAuth.value = true
+  try {
+    const res = await api.authUpdatePassword({
+      currentPassword: authForm.value.currentPassword,
+      newUsername: authForm.value.newUsername.trim(),
+      newPassword: authForm.value.newPassword,
+    })
+    state.auth.username = res.username
+    authForm.value.currentPassword = ''
+    authForm.value.newPassword = ''
+    authForm.value.confirmPassword = ''
+    notify('管理员账号/密码已更新，其他设备会话已自动注销', 'success')
+  } catch (err: any) {
+    notify(err.message, 'error')
+  } finally {
+    savingAuth.value = false
+  }
+}
+
+async function toggleAuthEnabled(nextEnabled: boolean) {
+  if (!authForm.value.currentPassword) {
+    notify('请先在下方填写「当前密码」后再切换登录验证开关', 'warn')
+    return
+  }
+  togglingAuth.value = true
+  try {
+    const res = await api.authToggle(nextEnabled, authForm.value.currentPassword)
+    state.auth.enabled = res.enabled
+    authForm.value.currentPassword = ''
+    notify(res.enabled ? '已开启面板登录验证' : '已关闭面板登录验证', 'success')
+  } catch (err: any) {
+    notify(err.message, 'error')
+  } finally {
+    togglingAuth.value = false
   }
 }
 </script>
@@ -565,6 +618,88 @@ async function saveHealthConfig() {
           {{ savingHealth ? '保存中...' : '保存自愈策略' }}
         </button>
       </div>
+    </div>
+
+    <!-- Section 4: Panel Login & Security -->
+    <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-base font-semibold text-white flex items-center gap-2">
+          <Lock class="h-4 w-4 text-orange-400" />
+          面板登录验证与安全
+        </h2>
+        <div class="flex items-center gap-2">
+          <span
+            class="rounded-full px-2.5 py-0.5 text-xs font-medium border"
+            :class="
+              state.auth.enabled
+                ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
+                : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+            "
+          >
+            {{ state.auth.enabled ? '登录保护已开启' : '登录保护已关闭' }}
+          </span>
+          <button
+            type="button"
+            @click="toggleAuthEnabled(!state.auth.enabled)"
+            :disabled="togglingAuth"
+            class="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            {{ state.auth.enabled ? '关闭登录验证' : '开启登录验证' }}
+          </button>
+        </div>
+      </div>
+
+      <form @submit.prevent="saveAuthCredentials" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">当前密码 *</label>
+          <input
+            v-model="authForm.currentPassword"
+            type="password"
+            required
+            placeholder="修改账号密码或开关验证时必填"
+            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">管理员用户名</label>
+          <input
+            v-model="authForm.newUsername"
+            required
+            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">新密码（至少 6 位，不改密码可留空）</label>
+          <input
+            v-model="authForm.newPassword"
+            type="password"
+            placeholder="留空则仅修改用户名"
+            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-slate-400 mb-1">确认新密码</label>
+          <input
+            v-model="authForm.confirmPassword"
+            type="password"
+            placeholder="再次输入新密码"
+            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+        <div class="sm:col-span-2 flex items-center justify-between pt-1">
+          <p class="text-xs text-slate-500">
+            如部署在公网、NAS 或穿透外网，强烈建议保持登录保护开启。
+          </p>
+          <button
+            type="submit"
+            :disabled="savingAuth"
+            class="inline-flex items-center gap-2 rounded-lg bg-orange-500 px-4 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50"
+          >
+            <Save class="h-4 w-4" />
+            {{ savingAuth ? '更新中...' : '更新管理员凭据' }}
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>

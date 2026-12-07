@@ -18,6 +18,7 @@ type Server struct {
 	manager *runner.Manager
 	mux     *http.ServeMux
 	static  http.Handler
+	limiter *loginLimiter
 }
 
 func New(st *store.Store, mgr *runner.Manager, static http.Handler) *Server {
@@ -26,13 +27,14 @@ func New(st *store.Store, mgr *runner.Manager, static http.Handler) *Server {
 		manager: mgr,
 		mux:     http.NewServeMux(),
 		static:  static,
+		limiter: newLoginLimiter(),
 	}
 	s.registerRoutes()
 	return s
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.corsMiddleware(s.mux)
+	return s.corsMiddleware(s.authMiddleware(s.mux))
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
@@ -49,6 +51,15 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) registerRoutes() {
+	// Public Healthz & Auth
+	s.mux.HandleFunc("GET /api/healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
+	s.mux.HandleFunc("POST /api/auth/setup", s.handleAuthSetup)
+	s.mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
+	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	s.mux.HandleFunc("PUT /api/auth/password", s.handleAuthUpdateCredentials)
+	s.mux.HandleFunc("PUT /api/auth/toggle", s.handleAuthToggle)
+
 	// Overview & SSE
 	s.mux.HandleFunc("GET /api/system/overview", s.handleOverview)
 	s.mux.HandleFunc("GET /api/events/stream", s.handleSSE)

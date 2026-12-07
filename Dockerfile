@@ -39,6 +39,6 @@ VOLUME ["/app/data"]
 EXPOSE 18787
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:18787/api/system/overview >/dev/null 2>&1 || exit 1
+  CMD wget -qO- http://127.0.0.1:18787/api/healthz >/dev/null 2>&1 || exit 1
 
 ENTRYPOINT ["/usr/local/bin/cf-panel"]
