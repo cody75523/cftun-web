@@ -20,6 +20,7 @@ const { state, notify, formatTime } = usePanel()
 
 const selectedId = ref<string>('')
 const logFilter = ref('')
+const logLevelFilter = ref<'ALL' | 'error' | 'warn' | 'info' | 'system'>('ALL')
 const autoScroll = ref(true)
 const logBoxRef = ref<HTMLElement | null>(null)
 const checking = ref(false)
@@ -47,11 +48,54 @@ const selectedRunner = computed(() =>
   state.runners.find((r) => r.id === selectedId.value) || null,
 )
 
+function resolveLogLevel(entry: { stream: string; level?: string; message: string }): string {
+  if (entry.level) return entry.level
+  if (entry.stream === 'system') return 'system'
+  if (/\s(ERR|FTL)\s/.test(entry.message)) return 'error'
+  if (/\sWRN\s/.test(entry.message)) return 'warn'
+  if (/\sDBG\s/.test(entry.message)) return 'debug'
+  return 'info'
+}
+
+function logBadgeClass(level: string) {
+  switch (level) {
+    case 'error':
+      return 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+    case 'warn':
+      return 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+    case 'system':
+      return 'bg-orange-500/20 text-orange-300 border border-orange-500/30'
+    case 'debug':
+      return 'bg-slate-800 text-slate-400 border border-slate-700'
+    default:
+      return 'bg-sky-500/15 text-sky-300 border border-sky-500/25'
+  }
+}
+
+function logTextClass(level: string) {
+  switch (level) {
+    case 'error':
+      return 'text-rose-300'
+    case 'warn':
+      return 'text-amber-200'
+    case 'system':
+      return 'text-orange-200'
+    case 'debug':
+      return 'text-slate-500'
+    default:
+      return 'text-slate-300'
+  }
+}
+
 const filteredLogs = computed(() => {
   const list = selectedId.value ? state.logsByRunner[selectedId.value] || [] : []
   const kw = logFilter.value.trim().toLowerCase()
-  if (!kw) return list
-  return list.filter((l) => l.message.toLowerCase().includes(kw))
+  return list.filter((l) => {
+    const lvl = resolveLogLevel(l)
+    if (logLevelFilter.value !== 'ALL' && lvl !== logLevelFilter.value) return false
+    if (kw && !l.message.toLowerCase().includes(kw)) return false
+    return true
+  })
 })
 
 async function selectRunner(id: string) {
@@ -496,7 +540,28 @@ function badge(s: string) {
             {{ filteredLogs.length }} 行
           </span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1 rounded-lg bg-slate-950 p-0.5 border border-slate-800">
+            <button
+              v-for="item in [
+                { key: 'ALL', label: '全部' },
+                { key: 'error', label: 'ERROR' },
+                { key: 'warn', label: 'WARN' },
+                { key: 'info', label: 'INFO' },
+                { key: 'system', label: 'SYSTEM' },
+              ]"
+              :key="item.key"
+              @click="logLevelFilter = item.key as any"
+              class="rounded px-2 py-0.5 text-[11px] font-medium transition"
+              :class="
+                logLevelFilter === item.key
+                  ? 'bg-slate-700 text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              "
+            >
+              {{ item.label }}
+            </button>
+          </div>
           <input
             v-model="logFilter"
             type="text"
@@ -530,26 +595,12 @@ function badge(s: string) {
         >
           <span class="text-slate-600 shrink-0">{{ formatTime(entry.timestamp) }}</span>
           <span
-            class="shrink-0 uppercase text-[10px] px-1 rounded self-start mt-0.5"
-            :class="
-              entry.stream === 'system'
-                ? 'bg-orange-500/20 text-orange-300'
-                : entry.stream === 'stderr'
-                  ? 'bg-amber-500/15 text-amber-300'
-                  : 'bg-slate-800 text-slate-400'
-            "
+            class="shrink-0 uppercase text-[10px] font-semibold px-1.5 py-0.2 rounded self-start mt-0.5 w-14 text-center"
+            :class="logBadgeClass(resolveLogLevel(entry))"
           >
-            {{ entry.stream }}
+            {{ resolveLogLevel(entry) }}
           </span>
-          <span
-            :class="
-              entry.stream === 'system'
-                ? 'text-orange-200'
-                : entry.message.includes('ERR') || entry.message.includes('error')
-                  ? 'text-rose-300'
-                  : 'text-slate-300'
-            "
-          >
+          <span :class="logTextClass(resolveLogLevel(entry))">
             {{ entry.message }}
           </span>
         </div>

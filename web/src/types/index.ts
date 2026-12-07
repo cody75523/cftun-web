@@ -152,6 +152,7 @@ export interface RunnerSnapshot {
 export interface LogEntry {
   timestamp: string
   stream: 'stdout' | 'stderr' | 'system'
+  level?: 'info' | 'warn' | 'error' | 'debug' | 'system'
   message: string
 }
 

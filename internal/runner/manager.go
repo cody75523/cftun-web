@@ -33,6 +33,7 @@ const (
 type LogEntry struct {
 	Timestamp time.Time `json:"timestamp"`
 	Stream    string    `json:"stream"` // stdout, stderr, system
+	Level     string    `json:"level"`  // info, warn, error, debug, system
 	Message   string    `json:"message"`
 }
 
@@ -278,6 +279,45 @@ func (m *Manager) addEvent(level, typ, runnerID, runnerName, message string) {
 	m.broadcast("health_event", ev)
 }
 
+func detectLogLevel(stream, line string) string {
+	if stream == "system" {
+		if strings.Contains(line, "[错误]") {
+			return "error"
+		}
+		if strings.Contains(line, "[警告]") {
+			return "warn"
+		}
+		return "system"
+	}
+
+	// cloudflared default text format: "2026-12-07T04:31:31Z INF ..." / WRN / ERR / FTL / DBG
+	fields := strings.Fields(line)
+	if len(fields) >= 2 {
+		switch fields[1] {
+		case "ERR", "FTL", "ERROR", "FATAL":
+			return "error"
+		case "WRN", "WARN", "WARNING":
+			return "warn"
+		case "INF", "INFO":
+			return "info"
+		case "DBG", "DEBUG":
+			return "debug"
+		}
+	}
+
+	lower := strings.ToLower(line)
+	if strings.Contains(lower, "level=error") || strings.Contains(lower, "level=fatal") || strings.Contains(line, " ERR ") {
+		return "error"
+	}
+	if strings.Contains(lower, "level=warn") || strings.Contains(line, " WRN ") {
+		return "warn"
+	}
+	if strings.Contains(lower, "level=debug") || strings.Contains(line, " DBG ") {
+		return "debug"
+	}
+	return "info"
+}
+
 func (m *Manager) appendLog(runnerID, stream, line string) {
 	m.mu.Lock()
 	rt, ok := m.runners[runnerID]
@@ -292,6 +332,7 @@ func (m *Manager) appendLog(runnerID, stream, line string) {
 	entry := LogEntry{
 		Timestamp: time.Now(),
 		Stream:    stream,
+		Level:     detectLogLevel(stream, line),
 		Message:   line,
 	}
 	rt.logs = append(rt.logs, entry)
