@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -60,7 +61,13 @@ func main() {
 	addr := flag.String("addr", defaultAddr, "HTTP listen address (e.g. 127.0.0.1:18787 or 0.0.0.0:18787)")
 	dataDir := flag.String("data", defaultData, "Directory for storing local configuration")
 	resetPwd := flag.Bool("reset-password", false, "Reset admin password so you can set a new one via web UI")
+	showVersion := flag.Bool("version", false, "Print version and platform info")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("cf-panel (%s/%s)\n", runtime.GOOS, runtime.GOARCH)
+		return
+	}
 
 	explicitAddr := strings.TrimSpace(os.Getenv("CF_PANEL_ADDR")) != ""
 	flag.Visit(func(f *flag.Flag) {
