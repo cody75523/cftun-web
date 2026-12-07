@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"cf-panel/internal/cloudflare"
 	"cf-panel/internal/runner"
 	"cf-panel/internal/server"
 	"cf-panel/internal/store"
@@ -53,6 +54,80 @@ func envOrDefault(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func bootstrapFromEnv(st *store.Store) {
+	// 1. Optional headless admin credentials via CF_PANEL_USER / CF_PANEL_PASS
+	if envPass := os.Getenv("CF_PANEL_PASS"); envPass != "" {
+		auth := st.GetAuthConfig()
+		if auth.PasswordHash == "" {
+			envUser := envOrDefault("CF_PANEL_USER", "admin")
+			if hash, err := server.HashPassword(envPass); err == nil {
+				_, _ = st.UpdateAuthConfig(store.AuthConfig{
+					Enabled:       true,
+					Username:      envUser,
+					PasswordHash:  hash,
+					SessionSecret: store.NewSecret(32),
+				})
+				log.Printf("已通过环境变量初始化管理员账号: %s", envUser)
+			}
+		}
+	}
+
+	// 2. Optional Cloudflare API Token & Account ID via CF_API_TOKEN / CF_ACCOUNT_ID
+	if apiToken := strings.TrimSpace(os.Getenv("CF_API_TOKEN")); apiToken != "" {
+		profileName := envOrDefault("CF_PROFILE_NAME", "默认账号 (ENV)")
+		accountID := strings.TrimSpace(os.Getenv("CF_ACCOUNT_ID"))
+		accountName := ""
+
+		// Preserve previously discovered AccountID if env omitted it
+		if accountID == "" {
+			for _, p := range st.GetConfig().Profiles {
+				if p.ID == "env-default" && p.APIToken == apiToken && p.AccountID != "" {
+					accountID = p.AccountID
+					accountName = p.AccountName
+					break
+				}
+			}
+		}
+
+		// Auto-discover Account ID on boot if still empty
+		if accountID == "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			accs, _, _ := cloudflare.NewClient(apiToken).DiscoverAccounts(ctx)
+			cancel()
+			if len(accs) > 0 {
+				accountID = accs[0].ID
+				accountName = accs[0].Name
+			}
+		}
+
+		if saved, err := st.UpsertProfile(store.Profile{
+			ID:          "env-default",
+			Name:        profileName,
+			APIToken:    apiToken,
+			AccountID:   accountID,
+			AccountName: accountName,
+		}); err == nil {
+			_ = st.SetActiveProfile(saved.ID)
+			log.Printf("已通过环境变量加载 Cloudflare API 账号: %s (AccountID=%s)", saved.Name, saved.AccountID)
+		}
+	}
+
+	// 3. Optional headless local cloudflared tunnel via CF_TUNNEL_TOKEN
+	if tunnelToken := strings.TrimSpace(os.Getenv("CF_TUNNEL_TOKEN")); tunnelToken != "" {
+		tunnelName := envOrDefault("CF_TUNNEL_NAME", "默认隧道 (ENV)")
+		protocol := envOrDefault("CF_TUNNEL_PROTOCOL", "http2")
+		if _, err := st.UpsertRunner(store.LocalRunnerConfig{
+			ID:        "env-tunnel",
+			Name:      tunnelName,
+			Token:     tunnelToken,
+			Protocol:  protocol,
+			AutoStart: true,
+		}); err == nil {
+			log.Printf("已通过环境变量注册开机自启本机隧道: %s (protocol=%s)", tunnelName, protocol)
+		}
+	}
 }
 
 func main() {
@@ -98,22 +173,7 @@ func main() {
 		return
 	}
 
-	// Optional headless credential bootstrap via CF_PANEL_USER / CF_PANEL_PASS env vars
-	if envPass := os.Getenv("CF_PANEL_PASS"); envPass != "" {
-		auth := st.GetAuthConfig()
-		if auth.PasswordHash == "" {
-			envUser := envOrDefault("CF_PANEL_USER", "admin")
-			if hash, err := server.HashPassword(envPass); err == nil {
-				_, _ = st.UpdateAuthConfig(store.AuthConfig{
-					Enabled:       true,
-					Username:      envUser,
-					PasswordHash:  hash,
-					SessionSecret: store.NewSecret(32),
-				})
-				log.Printf("已通过环境变量初始化管理员账号: %s", envUser)
-			}
-		}
-	}
+	bootstrapFromEnv(st)
 
 	ln, err := listenWithFallback(*addr, explicitAddr)
 	if err != nil {

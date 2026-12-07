@@ -47,6 +47,17 @@ docker compose up -d
 
 启动后浏览器访问：`http://<服务器IP>:18787`（首次打开引导设置管理员密码）。
 
+**环境变量全自动配置（无需手动打开网页填写）：**
+
+| 环境变量 | 说明 |
+| :--- | :--- |
+| `CF_PANEL_USER` / `CF_PANEL_PASS` | 首次启动自动初始化面板管理员账号密码 |
+| `CF_API_TOKEN` | 自动注入 Cloudflare API Token（修改后重启容器自动更新） |
+| `CF_ACCOUNT_ID` | 可选，Cloudflare Account ID（留空时启动会自动从 API 拉取） |
+| `CF_PROFILE_NAME` | 可选，环境变量账号的备注名（默认 `默认账号 (ENV)`） |
+| `CF_TUNNEL_TOKEN` | 可选，直接注册并随容器自启一条本机 `cloudflared` 隧道（含健康自愈） |
+| `CF_TUNNEL_NAME` / `CF_TUNNEL_PROTOCOL` | 可选，上述自启隧道的名称与协议（默认 `http2`） |
+
 **穿透宿主机服务的两种方式：**
 1. **默认桥接模式**：`docker-compose.yml` 已配置 `host.docker.internal:host-gateway`，在 Tunnel 域名映射的 Service 中填 `http://host.docker.internal:<宿主机端口>` 即可。
 2. **Linux Host 网络模式**：将 `docker-compose.yml` 改为 `network_mode: host`（并注释掉 `ports` 和 `extra_hosts`），即可直接填 `http://127.0.0.1:<宿主机端口>`。

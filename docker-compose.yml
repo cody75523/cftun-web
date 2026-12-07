@@ -14,9 +14,17 @@ services:
       - CF_PANEL_ADDR=0.0.0.0:18787
       - CF_PANEL_DATA=/app/data
       - TZ=Asia/Shanghai
-      # 可选：首次启动预设管理员账号密码（不填则首次打开网页引导设置）
+      # 可选：首次启动预设面板管理员账号密码（不填则首次打开网页引导设置）
       # - CF_PANEL_USER=admin
       # - CF_PANEL_PASS=your_strong_password
+      # 可选：直接通过环境变量注入 Cloudflare API 账号（配置后无需再去网页填写；修改后重启自动同步）
+      # - CF_API_TOKEN=your_cloudflare_api_token
+      # - CF_ACCOUNT_ID=your_cloudflare_account_id   # 留空时启动会自动尝试从 API 拉取
+      # - CF_PROFILE_NAME=默认账号
+      # 可选：直接通过环境变量注册并自动启动一条本机托管隧道（支持健康检查与断网自愈）
+      # - CF_TUNNEL_TOKEN=eyJhIjoi...
+      # - CF_TUNNEL_NAME=默认隧道
+      # - CF_TUNNEL_PROTOCOL=http2
     volumes:
       - ./data:/app/data
     # 允许在 Tunnel 路由中通过 http://host.docker.internal:<端口> 访问宿主机服务

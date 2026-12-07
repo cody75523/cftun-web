@@ -58,3 +58,33 @@ func TestEmbeddedStaticAndAPIIntegration(t *testing.T) {
 		t.Fatalf("expected 401 for unauthenticated /api/system/overview, got %d", rec.Code)
 	}
 }
+
+func TestBootstrapFromEnv(t *testing.T) {
+	t.Setenv("CF_PANEL_USER", "envadmin")
+	t.Setenv("CF_PANEL_PASS", "envpass123")
+	t.Setenv("CF_API_TOKEN", "cf_env_token_123456")
+	t.Setenv("CF_ACCOUNT_ID", "acc_env_999")
+	t.Setenv("CF_PROFILE_NAME", "Docker主账号")
+	t.Setenv("CF_TUNNEL_TOKEN", "eyJ_env_tunnel_token")
+	t.Setenv("CF_TUNNEL_NAME", "主隧道")
+	t.Setenv("CF_TUNNEL_PROTOCOL", "http2")
+
+	st, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrapFromEnv(st)
+
+	auth := st.GetAuthConfig()
+	if auth.Username != "envadmin" || auth.PasswordHash == "" {
+		t.Fatalf("expected env admin credentials initialized, got user=%q", auth.Username)
+	}
+	prof, ok := st.ActiveProfile()
+	if !ok || prof.APIToken != "cf_env_token_123456" || prof.AccountID != "acc_env_999" || prof.Name != "Docker主账号" {
+		t.Fatalf("unexpected active profile: %+v", prof)
+	}
+	r, ok := st.GetRunner("env-tunnel")
+	if !ok || r.Name != "主隧道" || !r.AutoStart || r.Protocol != "http2" {
+		t.Fatalf("unexpected env runner: %+v", r)
+	}
+}
