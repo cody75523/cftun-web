@@ -152,10 +152,22 @@ export const api = {
   listTunnels: () => request<{ tunnels: Tunnel[] }>('/api/tunnels'),
   createTunnel: (name: string) =>
     request<Tunnel>('/api/tunnels', { method: 'POST', body: JSON.stringify({ name }) }),
-  deleteTunnel: (id: string, clean = true) =>
-    request<{ ok: boolean }>(`/api/tunnels/${encodeURIComponent(id)}?clean=${clean}`, {
+  deleteTunnel: (
+    id: string,
+    opts: { clean?: boolean; cleanupDns?: boolean; cleanupLocal?: boolean } = {},
+  ) => {
+    const q = new URLSearchParams()
+    q.set('clean', String(opts.clean ?? true))
+    q.set('cleanupDns', String(opts.cleanupDns ?? true))
+    q.set('cleanupLocal', String(opts.cleanupLocal ?? true))
+    return request<{
+      ok: boolean
+      dnsCleanupResults: SyncResult[]
+      removedLocalRunners: number
+    }>(`/api/tunnels/${encodeURIComponent(id)}?${q.toString()}`, {
       method: 'DELETE',
-    }),
+    })
+  },
   getTunnelToken: (id: string) =>
     request<{ token: string; commands: { windows: string; linux: string; docker: string } }>(
       `/api/tunnels/${encodeURIComponent(id)}/token`,

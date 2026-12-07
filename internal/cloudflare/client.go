@@ -35,6 +35,12 @@ func (c *Client) SetBaseURL(u string) {
 	c.baseURL = strings.TrimRight(u, "/")
 }
 
+func (c *Client) SetHTTPClient(hc *http.Client) {
+	if hc != nil {
+		c.http = hc
+	}
+}
+
 type apiError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -454,11 +460,11 @@ func (c *Client) DeleteDNSRecord(ctx context.Context, zoneID, recordID string) e
 	return c.do(ctx, http.MethodDelete, path, nil, nil)
 }
 
-// SyncResult reports the outcome of syncing a tunnel hostname to Cloudflare DNS.
+// SyncResult reports the outcome of syncing or cleaning up a tunnel hostname in Cloudflare DNS.
 type SyncResult struct {
 	Hostname string `json:"hostname"`
 	ZoneName string `json:"zoneName,omitempty"`
-	Action   string `json:"action"` // created, updated, skipped, failed
+	Action   string `json:"action"` // created, updated, deleted, skipped, failed
 	Message  string `json:"message"`
 }
 
@@ -524,4 +530,106 @@ func (c *Client) SyncTunnelHostnameDNS(ctx context.Context, hostname, tunnelID s
 		return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "failed", Message: "创建 DNS 失败: " + err.Error()}
 	}
 	return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "created", Message: "已自动创建 CNAME -> " + target}
+}
+
+// DeleteTunnelHostnameDNS removes a CNAME record for hostname ONLY if it points to <tunnelID>.cfargotunnel.com.
+func (c *Client) DeleteTunnelHostnameDNS(ctx context.Context, hostname, tunnelID string) SyncResult {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
+	if host == "" || tunnelID == "" {
+		return SyncResult{Hostname: hostname, Action: "skipped", Message: "空主机名"}
+	}
+	target := strings.ToLower(fmt.Sprintf("%s.cfargotunnel.com", tunnelID))
+
+	zones, err := c.ListZones(ctx)
+	if err != nil {
+		return SyncResult{Hostname: host, Action: "failed", Message: "获取域名列表失败: " + err.Error()}
+	}
+
+	var matched *Zone
+	for i := range zones {
+		zn := strings.ToLower(zones[i].Name)
+		if host == zn || strings.HasSuffix(host, "."+zn) {
+			if matched == nil || len(zn) > len(matched.Name) {
+				matched = &zones[i]
+			}
+		}
+	}
+	if matched == nil {
+		return SyncResult{Hostname: host, Action: "skipped", Message: "未找到匹配的域名 Zone"}
+	}
+
+	q := url.Values{}
+	q.Set("name", host)
+	q.Set("type", "CNAME")
+	q.Set("per_page", "20")
+	var existing []DNSRecord
+	path := fmt.Sprintf("/zones/%s/dns_records?%s", url.PathEscape(matched.ID), q.Encode())
+	if err := c.do(ctx, http.MethodGet, path, nil, &existing); err != nil {
+		return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "failed", Message: err.Error()}
+	}
+
+	for _, rec := range existing {
+		content := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rec.Content), "."))
+		if strings.EqualFold(rec.Name, host) && rec.Type == "CNAME" && content == target {
+			if err := c.DeleteDNSRecord(ctx, matched.ID, rec.ID); err != nil {
+				return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "failed", Message: "删除关联 DNS 失败: " + err.Error()}
+			}
+			return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "deleted", Message: "已清理已移除域名的隧道 CNAME 记录"}
+		}
+	}
+
+	return SyncResult{Hostname: host, ZoneName: matched.Name, Action: "skipped", Message: "无指向该隧道的 CNAME 记录，已跳过"}
+}
+
+// DeleteTunnelDNSRecords scans accessible zones and deletes ONLY CNAME records whose target equals <tunnelID>.cfargotunnel.com.
+func (c *Client) DeleteTunnelDNSRecords(ctx context.Context, tunnelID string) []SyncResult {
+	if tunnelID == "" {
+		return []SyncResult{}
+	}
+	target := strings.ToLower(fmt.Sprintf("%s.cfargotunnel.com", tunnelID))
+
+	zones, err := c.ListZones(ctx)
+	if err != nil {
+		return []SyncResult{{
+			Hostname: target,
+			Action:   "failed",
+			Message:  "获取域名列表失败，未能清理 DNS: " + err.Error(),
+		}}
+	}
+
+	results := make([]SyncResult, 0)
+	for _, z := range zones {
+		records, err := c.ListDNSRecords(ctx, z.ID, "", "CNAME")
+		if err != nil {
+			results = append(results, SyncResult{
+				Hostname: z.Name,
+				ZoneName: z.Name,
+				Action:   "failed",
+				Message:  "读取该域名 DNS 失败: " + err.Error(),
+			})
+			continue
+		}
+		for _, rec := range records {
+			content := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rec.Content), "."))
+			if rec.Type != "CNAME" || content != target {
+				continue
+			}
+			if err := c.DeleteDNSRecord(ctx, z.ID, rec.ID); err != nil {
+				results = append(results, SyncResult{
+					Hostname: rec.Name,
+					ZoneName: z.Name,
+					Action:   "failed",
+					Message:  "删除失败: " + err.Error(),
+				})
+			} else {
+				results = append(results, SyncResult{
+					Hostname: rec.Name,
+					ZoneName: z.Name,
+					Action:   "deleted",
+					Message:  "已同步删除 CNAME -> " + target,
+				})
+			}
+		}
+	}
+	return results
 }

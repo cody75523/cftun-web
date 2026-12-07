@@ -17,7 +17,7 @@ import { usePanel } from '../composables/usePanel'
 import type { IngressRule, SyncResult, Tunnel } from '../types'
 
 const emit = defineEmits<{ (e: 'navigate', tab: string): void }>()
-const { state, notify, formatTime } = usePanel()
+const { state, notify, refreshOverview, formatTime } = usePanel()
 
 const loading = ref(false)
 const tunnels = ref<Tunnel[]>([])
@@ -53,6 +53,13 @@ const adoptForm = ref({
 })
 const adopting = ref(false)
 
+// Delete tunnel confirm modal
+const showDeleteModal = ref(false)
+const deleteTarget = ref<Tunnel | null>(null)
+const deleteCleanupDns = ref(true)
+const deleteCleanupLocal = ref(true)
+const deletingTunnel = ref(false)
+
 async function loadTunnels() {
   loading.value = true
   loadError.value = ''
@@ -86,14 +93,39 @@ async function createTunnel() {
   }
 }
 
-async function deleteTunnel(t: Tunnel) {
-  if (!confirm(`确定删除 Cloudflare 云端隧道「${t.name}」吗？将同时清理活跃连接。`)) return
+function openDeleteModal(t: Tunnel) {
+  deleteTarget.value = t
+  deleteCleanupDns.value = true
+  deleteCleanupLocal.value = true
+  showDeleteModal.value = true
+}
+
+async function confirmDeleteTunnel() {
+  if (!deleteTarget.value) return
+  deletingTunnel.value = true
   try {
-    await api.deleteTunnel(t.id, true)
-    notify('隧道已删除', 'success')
-    await loadTunnels()
+    const res = await api.deleteTunnel(deleteTarget.value.id, {
+      clean: true,
+      cleanupDns: deleteCleanupDns.value,
+      cleanupLocal: deleteCleanupLocal.value,
+    })
+    showDeleteModal.value = false
+    const deletedDns = (res.dnsCleanupResults || []).filter((r) => r.action === 'deleted').length
+    const failedDns = (res.dnsCleanupResults || []).filter((r) => r.action === 'failed').length
+    const parts = [`隧道「${deleteTarget.value.name}」已删除`]
+    if (deleteCleanupDns.value) {
+      parts.push(`清理关联 DNS ${deletedDns} 条`)
+      if (failedDns > 0) parts.push(`${failedDns} 条 DNS 清理失败`)
+    }
+    if (res.removedLocalRunners > 0) {
+      parts.push(`移除本机托管 ${res.removedLocalRunners} 个`)
+    }
+    notify(parts.join('，'), failedDns > 0 ? 'warn' : 'success')
+    await Promise.all([loadTunnels(), refreshOverview()])
   } catch (err: any) {
     notify(err.message, 'error')
+  } finally {
+    deletingTunnel.value = false
   }
 }
 
@@ -354,7 +386,7 @@ function tunnelStatusBadge(status: string) {
             运行命令
           </button>
           <button
-            @click="deleteTunnel(t)"
+            @click="openDeleteModal(t)"
             class="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-rose-400 hover:bg-rose-500/20"
             title="删除隧道"
           >
@@ -507,9 +539,11 @@ function tunnelStatusBadge(status: string) {
                 :class="
                   sr.action === 'failed'
                     ? 'text-rose-400'
-                    : sr.action === 'skipped'
-                      ? 'text-slate-400'
-                      : 'text-emerald-400'
+                    : sr.action === 'deleted'
+                      ? 'text-amber-300'
+                      : sr.action === 'skipped'
+                        ? 'text-slate-400'
+                        : 'text-emerald-400'
                 "
               >
                 {{ sr.message }}
@@ -521,7 +555,7 @@ function tunnelStatusBadge(status: string) {
         <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 px-5 py-4">
           <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
             <input v-model="syncDns" type="checkbox" class="h-4 w-4 accent-orange-500" />
-            保存时自动为每个域名创建 / 更新 Cloudflare DNS CNAME 记录（开启代理）
+            保存时自动同步 Cloudflare DNS CNAME 记录（新增/更新并清理已移除域名的隧道记录）
           </label>
           <div class="flex items-center gap-2">
             <button
@@ -638,6 +672,60 @@ function tunnelStatusBadge(status: string) {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Modal: Confirm Delete Tunnel -->
+    <div
+      v-if="showDeleteModal && deleteTarget"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+    >
+      <div class="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <h3 class="text-base font-semibold text-white">删除 Cloudflare Tunnel</h3>
+          <button @click="showDeleteModal = false" class="text-slate-400 hover:text-white">
+            <X class="h-5 w-5" />
+          </button>
+        </div>
+        <div class="p-5 space-y-4">
+          <p class="text-sm text-slate-300">
+            确定要删除云端隧道 <strong class="text-white">{{ deleteTarget.name }}</strong> 吗？该操作会同步删除 Cloudflare 后台中的此隧道并断开其所有连接。
+          </p>
+          <div class="rounded-lg border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5 text-xs text-slate-200">
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input v-model="deleteCleanupDns" type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-500" />
+              <span>
+                <strong>同时清理关联的 Cloudflare DNS 记录</strong>
+                <span class="block text-slate-500 mt-0.5">
+                  仅精准删除指向 <code>{{ deleteTarget.id.slice(0, 8) }}….cfargotunnel.com</code> 的 CNAME 记录
+                </span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2 cursor-pointer">
+              <input v-model="deleteCleanupLocal" type="checkbox" class="mt-0.5 h-4 w-4 accent-orange-500" />
+              <span>
+                <strong>同时停止并移除本机关联的托管实例</strong>
+              </span>
+            </label>
+          </div>
+          <div class="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              @click="showDeleteModal = false"
+              class="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              @click="confirmDeleteTunnel"
+              :disabled="deletingTunnel"
+              class="rounded-lg bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+            >
+              {{ deletingTunnel ? '删除清理中...' : '确认删除' }}
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>

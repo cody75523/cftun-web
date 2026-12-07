@@ -467,11 +467,36 @@ func (s *Server) handleDeleteTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	clean := r.URL.Query().Get("clean") != "false"
+	cleanupDns := r.URL.Query().Get("cleanupDns") == "true"
+	cleanupLocal := r.URL.Query().Get("cleanupLocal") == "true"
+
+	// Stop & remove matching local runners first so cloudflared doesn't immediately reconnect
+	removedLocal := 0
+	if cleanupLocal {
+		for _, item := range s.manager.ListRunners() {
+			if item.TunnelID == id {
+				if err := s.manager.DeleteRunner(item.ID); err == nil {
+					removedLocal++
+				}
+			}
+		}
+	}
+
 	if err := cf.DeleteTunnel(r.Context(), accountID, id, clean); err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+
+	dnsResults := make([]cloudflare.SyncResult, 0)
+	if cleanupDns {
+		dnsResults = cf.DeleteTunnelDNSRecords(r.Context(), id)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":                  true,
+		"dnsCleanupResults":   dnsResults,
+		"removedLocalRunners": removedLocal,
+	})
 }
 
 func (s *Server) handleGetTunnelToken(w http.ResponseWriter, r *http.Request) {
@@ -526,6 +551,18 @@ func (s *Server) handleUpdateTunnelConfig(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
+	// Snapshot previous hostnames so removed ones can have their tunnel CNAME cleaned up
+	oldHosts := make(map[string]struct{})
+	if body.SyncDNS {
+		if oldCfg, err := cf.GetTunnelConfig(r.Context(), accountID, id); err == nil && oldCfg != nil {
+			for _, r := range oldCfg.Config.Ingress {
+				if h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(r.Hostname), ".")); h != "" {
+					oldHosts[h] = struct{}{}
+				}
+			}
+		}
+	}
+
 	res, err := cf.UpdateTunnelConfig(r.Context(), accountID, id, body.Ingress)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
@@ -536,7 +573,7 @@ func (s *Server) handleUpdateTunnelConfig(w http.ResponseWriter, r *http.Request
 	if body.SyncDNS {
 		seen := make(map[string]struct{})
 		for _, rule := range body.Ingress {
-			h := strings.ToLower(strings.TrimSpace(rule.Hostname))
+			h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(rule.Hostname), "."))
 			if h == "" {
 				continue
 			}
@@ -545,6 +582,14 @@ func (s *Server) handleUpdateTunnelConfig(w http.ResponseWriter, r *http.Request
 			}
 			seen[h] = struct{}{}
 			syncResults = append(syncResults, cf.SyncTunnelHostnameDNS(r.Context(), h, id))
+		}
+		for oldH := range oldHosts {
+			if _, stillPresent := seen[oldH]; !stillPresent {
+				sr := cf.DeleteTunnelHostnameDNS(r.Context(), oldH, id)
+				if sr.Action != "skipped" {
+					syncResults = append(syncResults, sr)
+				}
+			}
 		}
 	}
 

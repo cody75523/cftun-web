@@ -91,7 +91,7 @@ export interface IngressRule {
 export interface SyncResult {
   hostname: string
   zoneName?: string
-  action: 'created' | 'updated' | 'skipped' | 'failed'
+  action: 'created' | 'updated' | 'deleted' | 'skipped' | 'failed'
   message: string
 }
 
