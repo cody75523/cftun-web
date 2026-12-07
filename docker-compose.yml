@@ -1,10 +1,12 @@
 services:
-  cf-panel:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: cf-panel:latest
-    container_name: cf-panel
+  cftun-web:
+    # 直接拉取 GitHub Container Registry 自动构建的多架构镜像 (linux/amd64 + linux/arm64)
+    image: ghcr.io/cody75523/cftun-web:latest
+    # 如需本地源码自行构建，可取消下面 build 注释并执行 docker compose up -d --build
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
+    container_name: cftun-web
     restart: unless-stopped
     ports:
       - "18787:18787"

@@ -35,22 +35,26 @@
 
 ### 方式一：Docker / Docker Compose 部署（推荐服务器、NAS、软路由）
 
-镜像通过多阶段构建内置了对应 CPU 架构的官方 `cloudflared`，支持 `linux/amd64` 与 `linux/arm64`，启动即用：
+镜像由 GitHub Actions 自动构建并发布至 GHCR，已内置对应 CPU 架构的官方 `cloudflared`，支持 `linux/amd64` 与 `linux/arm64`，**无需下载源码即可直接拉取运行**：
 
 ```bash
-git clone https://github.com/cody75523/cftun-web.git
-cd cftun-web
-docker compose up -d --build
+# 1. 下载 docker-compose.yml（或直接复制仓库中的 docker-compose.yml）
+curl -fsSLO https://raw.githubusercontent.com/cody75523/cftun-web/main/docker-compose.yml
+
+# 2. 一键拉取镜像并后台启动（数据持久化在 ./data）
+docker compose up -d
 ```
 
-启动后浏览器访问：`http://<服务器IP>:18787`（配置持久化在 `./data` 目录）。
+启动后浏览器访问：`http://<服务器IP>:18787`（首次打开引导设置管理员密码）。
 
 **穿透宿主机服务的两种方式：**
 1. **默认桥接模式**：`docker-compose.yml` 已配置 `host.docker.internal:host-gateway`，在 Tunnel 域名映射的 Service 中填 `http://host.docker.internal:<宿主机端口>` 即可。
 2. **Linux Host 网络模式**：将 `docker-compose.yml` 改为 `network_mode: host`（并注释掉 `ports` 和 `extra_hosts`），即可直接填 `http://127.0.0.1:<宿主机端口>`。
 
-**构建多架构镜像（`buildx`）：**
+**本地自行构建多架构镜像（可选）：**
 ```bash
+git clone https://github.com/cody75523/cftun-web.git
+cd cftun-web
 docker buildx build --platform linux/amd64,linux/arm64 -t cftun-web:latest .
 ```
 
