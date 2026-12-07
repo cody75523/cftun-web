@@ -1,0 +1,187 @@
+import type {
+  Account,
+  CloudflaredInfo,
+  DNSRecord,
+  HealthConfig,
+  HealthEvent,
+  IngressRule,
+  LogEntry,
+  NetworkStatus,
+  OverviewResponse,
+  Profile,
+  RunnerSnapshot,
+  SyncResult,
+  Tunnel,
+  Zone,
+} from '../types'
+
+async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(url, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+    ...options,
+  })
+  const text = await res.text()
+  let data: any = {}
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = { error: text }
+    }
+  }
+  if (!res.ok) {
+    throw new Error(data?.error || `请求失败 (HTTP ${res.status})`)
+  }
+  return data as T
+}
+
+export const api = {
+  // System & Overview
+  getOverview: () => request<OverviewResponse>('/api/system/overview'),
+  checkHealthNow: () =>
+    request<{ network: NetworkStatus; runners: RunnerSnapshot[] }>('/api/health/check-now', {
+      method: 'POST',
+    }),
+
+  // Settings
+  getSettings: () =>
+    request<{
+      activeProfileId: string
+      profiles: Profile[]
+      cloudflaredPath: string
+      cloudflaredInfo: CloudflaredInfo
+      health: HealthConfig
+    }>('/api/settings'),
+
+  upsertProfile: (payload: {
+    id?: string
+    name: string
+    apiToken: string
+    accountId: string
+    accountName?: string
+  }) => request<Profile>('/api/settings/profiles', { method: 'POST', body: JSON.stringify(payload) }),
+
+  deleteProfile: (id: string) =>
+    request<{ ok: boolean }>(`/api/settings/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  activateProfile: (id: string) =>
+    request<{ ok: boolean }>(`/api/settings/profiles/${encodeURIComponent(id)}/activate`, {
+      method: 'POST',
+    }),
+
+  verifyToken: (payload: { apiToken?: string; profileId?: string }) =>
+    request<{
+      token: { id?: string; status: string }
+      accounts: Account[]
+      source?: string
+      warning?: string
+    }>('/api/settings/verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateCloudflaredPath: (path: string) =>
+    request<{ cloudflaredPath: string; cloudflaredInfo: CloudflaredInfo }>('/api/settings/cloudflared', {
+      method: 'PUT',
+      body: JSON.stringify({ path }),
+    }),
+
+  downloadCloudflared: (mirrorOrUrl = '') =>
+    request<{ cloudflaredPath: string; cloudflaredInfo: CloudflaredInfo }>(
+      '/api/settings/cloudflared/download',
+      {
+        method: 'POST',
+        body: JSON.stringify({ mirrorOrUrl }),
+      },
+    ),
+
+  updateHealthConfig: (cfg: HealthConfig) =>
+    request<HealthConfig>('/api/settings/health', {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
+
+  // Cloud Tunnels
+  listTunnels: () => request<{ tunnels: Tunnel[] }>('/api/tunnels'),
+  createTunnel: (name: string) =>
+    request<Tunnel>('/api/tunnels', { method: 'POST', body: JSON.stringify({ name }) }),
+  deleteTunnel: (id: string, clean = true) =>
+    request<{ ok: boolean }>(`/api/tunnels/${encodeURIComponent(id)}?clean=${clean}`, {
+      method: 'DELETE',
+    }),
+  getTunnelToken: (id: string) =>
+    request<{ token: string; commands: { windows: string; linux: string; docker: string } }>(
+      `/api/tunnels/${encodeURIComponent(id)}/token`,
+    ),
+  getTunnelConfig: (id: string) =>
+    request<{ tunnel_id: string; version: number; config: { ingress: IngressRule[] } }>(
+      `/api/tunnels/${encodeURIComponent(id)}/config`,
+    ),
+  updateTunnelConfig: (id: string, ingress: IngressRule[], syncDns: boolean) =>
+    request<{ config: any; syncResults: SyncResult[] }>(`/api/tunnels/${encodeURIComponent(id)}/config`, {
+      method: 'PUT',
+      body: JSON.stringify({ ingress, syncDns }),
+    }),
+  adoptTunnel: (
+    id: string,
+    payload: { name: string; protocol: string; autoStart: boolean; startNow: boolean },
+  ) =>
+    request<{ runner: RunnerSnapshot; startError?: string }>(
+      `/api/tunnels/${encodeURIComponent(id)}/adopt`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+
+  // Zones & DNS
+  listZones: () => request<{ zones: Zone[] }>('/api/zones'),
+  listDNS: (zoneId: string, search = '', type = 'ALL') => {
+    const q = new URLSearchParams()
+    if (search) q.set('search', search)
+    if (type && type !== 'ALL') q.set('type', type)
+    return request<{ records: DNSRecord[] }>(
+      `/api/zones/${encodeURIComponent(zoneId)}/dns?${q.toString()}`,
+    )
+  },
+  createDNS: (zoneId: string, payload: any) =>
+    request<DNSRecord>(`/api/zones/${encodeURIComponent(zoneId)}/dns`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateDNS: (zoneId: string, recordId: string, payload: any) =>
+    request<DNSRecord>(
+      `/api/zones/${encodeURIComponent(zoneId)}/dns/${encodeURIComponent(recordId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteDNS: (zoneId: string, recordId: string) =>
+    request<{ ok: boolean }>(
+      `/api/zones/${encodeURIComponent(zoneId)}/dns/${encodeURIComponent(recordId)}`,
+      { method: 'DELETE' },
+    ),
+
+  // Local Runners
+  listRunners: () =>
+    request<{ runners: RunnerSnapshot[]; network: NetworkStatus; events: HealthEvent[] }>('/api/runners'),
+  upsertRunner: (payload: {
+    id?: string
+    name: string
+    tunnelId?: string
+    token: string
+    protocol: string
+    autoStart: boolean
+    extraArgs?: string[]
+  }) => request<RunnerSnapshot>('/api/runners', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteRunner: (id: string) =>
+    request<{ ok: boolean }>(`/api/runners/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  startRunner: (id: string) =>
+    request<{ ok: boolean }>(`/api/runners/${encodeURIComponent(id)}/start`, { method: 'POST' }),
+  stopRunner: (id: string) =>
+    request<{ ok: boolean }>(`/api/runners/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+  restartRunner: (id: string) =>
+    request<{ ok: boolean }>(`/api/runners/${encodeURIComponent(id)}/restart`, { method: 'POST' }),
+  getRunnerLogs: (id: string) =>
+    request<{ logs: LogEntry[] }>(`/api/runners/${encodeURIComponent(id)}/logs`),
+  clearRunnerLogs: (id: string) =>
+    request<{ ok: boolean }>(`/api/runners/${encodeURIComponent(id)}/logs`, { method: 'DELETE' }),
+}

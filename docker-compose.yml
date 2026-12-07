@@ -1,0 +1,22 @@
+services:
+  cf-panel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cf-panel:latest
+    container_name: cf-panel
+    restart: unless-stopped
+    ports:
+      - "18787:18787"
+    environment:
+      - CF_PANEL_ADDR=0.0.0.0:18787
+      - CF_PANEL_DATA=/app/data
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./data:/app/data
+    # 允许在 Tunnel 路由中通过 http://host.docker.internal:<端口> 访问宿主机服务
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # 如果部署在 Linux 上且希望直接用 http://127.0.0.1:<端口> 转发宿主机服务，
+    # 可以取消下面注释并注释掉上面的 ports 与 extra_hosts：
+    # network_mode: host

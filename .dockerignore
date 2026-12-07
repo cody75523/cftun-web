@@ -1,0 +1,10 @@
+.git
+.gitignore
+data/
+dist/
+*.exe
+cf-panel
+web/node_modules/
+web/dist/
+README.md
+build.ps1
