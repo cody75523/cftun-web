@@ -43,6 +43,7 @@ func TestAutoReconnectOnNetworkRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
 	_, err = st.UpdateHealthConfig(store.HealthConfig{
 		Enabled:                   true,
 		CheckIntervalSec:          5,
@@ -177,6 +178,7 @@ func TestAutoRestartOnConsecutiveHealthFailures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
 	_, _ = st.UpdateHealthConfig(store.HealthConfig{
 		Enabled:                   true,
 		CheckIntervalSec:          5,

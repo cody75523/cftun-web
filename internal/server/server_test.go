@@ -34,6 +34,7 @@ func TestSettingsAndRunnerCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer st.Close()
 	mgr := runner.NewManager(st)
 	defer mgr.Shutdown()
 

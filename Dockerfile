@@ -15,7 +15,8 @@ ARG TARGETOS
 ARG TARGETARCH
 ARG TARGETVARIANT
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
+RUN go mod download
 COPY main.go web_embed.go ./
 COPY internal/ ./internal/
 COPY --from=web-builder /src/web/dist ./web/dist

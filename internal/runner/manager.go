@@ -183,6 +183,18 @@ func NewManager(st *store.Store) *Manager {
 			logs:  make([]LogEntry, 0, 256),
 		}
 	}
+	// Restore persisted health / reconnect event history from SQLite
+	for _, rec := range st.ListHealthEvents(120) {
+		m.events = append(m.events, HealthEvent{
+			ID:         rec.ID,
+			Timestamp:  rec.Timestamp,
+			Level:      rec.Level,
+			Type:       rec.Type,
+			RunnerID:   rec.RunnerID,
+			RunnerName: rec.RunnerName,
+			Message:    rec.Message,
+		})
+	}
 	return m
 }
 
@@ -276,6 +288,15 @@ func (m *Manager) addEvent(level, typ, runnerID, runnerName, message string) {
 		m.events = m.events[:120]
 	}
 	m.mu.Unlock()
+	_ = m.store.AppendHealthEvent(store.HealthEventRecord{
+		ID:         ev.ID,
+		Timestamp:  ev.Timestamp,
+		Level:      ev.Level,
+		Type:       ev.Type,
+		RunnerID:   ev.RunnerID,
+		RunnerName: ev.RunnerName,
+		Message:    ev.Message,
+	})
 	m.broadcast("health_event", ev)
 }
 

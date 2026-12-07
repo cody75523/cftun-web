@@ -25,8 +25,9 @@
 - **面板登录验证与安全保护**
   - 首次启动自动引导设置管理员账号密码（也支持通过环境变量 `CF_PANEL_USER` / `CF_PANEL_PASS` 预设，忘记密码可运行 `cf-panel -reset-password` 重置）。
   - 密码采用加盐 PBKDF2-HMAC-SHA256 哈希存储，全站 API 与 SSE 日志流基于 `HttpOnly` 签名 Cookie 保护，登录接口内置按 IP 防爆破限流。
-- **多账号与智能 Account ID 识别**
-  - 支持保存并切换多个 Cloudflare API 账号配置（本地持久化在 `data/config.json`，前端脱敏展示）。
+- **SQLite 加密持久化与多账号智能识别**
+  - 使用纯 Go 零 CGO 的 SQLite 数据库（`data/cftun.db`）持久化存储账号、隧道配置及历史断网自愈事件。
+  - 所有 **Cloudflare API Token、Tunnel Token 与会话密钥** 均采用 **AES-256-GCM 认证加密**落库；支持通过环境变量 `CF_PANEL_SECRET_KEY` 自定义加密主密钥，旧版明文 `data/config.json` 会在首次启动时自动事务迁移并安全覆写删除。
   - 验证或保存 Token 时自动调用 `/accounts` 并支持从 `/zones` 兜底提取 Account ID，同时兼容 User API Token 与 Account API Token。
 
 ---
@@ -51,6 +52,7 @@ docker compose up -d
 
 | 环境变量 | 说明 |
 | :--- | :--- |
+| `CF_PANEL_SECRET_KEY` | 推荐，自定义 AES-256-GCM 加密主密钥（保护 SQLite 里的 API/Tunnel Token；留空则自动生成 `data/.secret.key`） |
 | `CF_PANEL_USER` / `CF_PANEL_PASS` | 首次启动自动初始化面板管理员账号密码 |
 | `CF_API_TOKEN` | 自动注入 Cloudflare API Token（修改后重启容器自动更新） |
 | `CF_ACCOUNT_ID` | 可选，Cloudflare Account ID（留空时启动会自动从 API 拉取） |
@@ -140,7 +142,7 @@ pnpm --dir web typecheck
 ├── main.go                 # 入口、端口自动回退与优雅退出
 ├── web_embed.go            # Go embed 嵌入 Vue 静态资源与 SPA 路由回退
 ├── internal/
-│   ├── store/              # 线程安全的本地配置持久化 (data/config.json)
+│   ├── store/              # 纯 Go SQLite 持久化 (data/cftun.db) 与 AES-256-GCM 敏感字段加密
 │   ├── cloudflare/         # Cloudflare REST API v4 客户端 (Tunnel / Ingress / DNS / Account 自动发现)
 │   ├── runner/             # cloudflared 进程托管、多架构自动下载、网络断网检测与健康自愈引擎
 │   └── server/             # REST API 与 SSE 实时推送服务

@@ -21,6 +21,9 @@ services:
       - CF_PANEL_ADDR=0.0.0.0:18787
       - CF_PANEL_DATA=/app/data
       - TZ=Asia/Shanghai
+      # 强烈推荐：自定义 AES-256-GCM 数据库加密主密钥（留空则自动生成 /app/data/.secret.key）
+      # 设置后即使数据库文件被拷走也无法解密其中的 API Token 与 Tunnel Token，注意不要随意变更
+      # - CF_PANEL_SECRET_KEY=change_me_to_a_random_secret_string
       # 可选：首次启动预设面板管理员账号密码（不填则首次打开网页引导设置）
       # - CF_PANEL_USER=admin
       # - CF_PANEL_PASS=your_strong_password

@@ -160,6 +160,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("初始化配置存储失败: %v", err)
 	}
+	defer st.Close()
 
 	if *resetPwd {
 		auth := st.GetAuthConfig()
@@ -201,7 +202,7 @@ func main() {
 	fmt.Printf("\n  CF-Panel (Cloudflare Tunnel & DNS 管理面板) 已启动\n")
 	fmt.Printf("  访问地址: %s\n", displayAddr)
 	fmt.Printf("  监听地址: %s\n", actualAddr)
-	fmt.Printf("  数据目录: %s\n\n", absData)
+	fmt.Printf("  数据库:   %s (AES-256-GCM 加密, 密钥来源: %s)\n\n", st.DBPath(), st.KeySource())
 
 	go func() {
 		if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
