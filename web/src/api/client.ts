@@ -10,6 +10,7 @@ import type {
   OverviewResponse,
   Profile,
   RunnerSnapshot,
+  ServiceProbeResult,
   SyncResult,
   Tunnel,
   Zone,
@@ -88,6 +89,11 @@ export const api = {
   checkHealthNow: () =>
     request<{ network: NetworkStatus; runners: RunnerSnapshot[] }>('/api/health/check-now', {
       method: 'POST',
+    }),
+  probeService: (service: string, noTLSVerify = false) =>
+    request<ServiceProbeResult>('/api/tools/probe-service', {
+      method: 'POST',
+      body: JSON.stringify({ service, noTLSVerify }),
     }),
 
   // Settings

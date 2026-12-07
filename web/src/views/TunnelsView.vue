@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import {
+  Activity,
   Check,
   Cloud,
   Copy,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { api } from '../api/client'
 import { usePanel } from '../composables/usePanel'
-import type { IngressRule, SyncResult, Tunnel } from '../types'
+import type { IngressRule, ServiceProbeResult, SyncResult, Tunnel } from '../types'
 
 const emit = defineEmits<{ (e: 'navigate', tab: string): void }>()
 const { state, notify, refreshOverview, formatTime } = usePanel()
@@ -35,6 +36,8 @@ const ingressRules = ref<IngressRule[]>([])
 const syncDns = ref(true)
 const savingIngress = ref(false)
 const syncResults = ref<SyncResult[]>([])
+const probingIdx = ref<number | null>(null)
+const probeResults = ref<Record<number, ServiceProbeResult>>({})
 
 // Command modal
 const showCmdModal = ref(false)
@@ -132,6 +135,8 @@ async function confirmDeleteTunnel() {
 async function openIngress(t: Tunnel) {
   activeTunnel.value = t
   syncResults.value = []
+  probeResults.value = {}
+  probingIdx.value = null
   showIngressModal.value = true
   try {
     const res = await api.getTunnelConfig(t.id)
@@ -142,7 +147,7 @@ async function openIngress(t: Tunnel) {
       .map((r) => ({
         hostname: r.hostname || '',
         path: r.path || '',
-        service: r.service || 'http://127.0.0.1:8080',
+        service: r.service || '',
         originRequest: {
           noTLSVerify: r.originRequest?.noTLSVerify || false,
         },
@@ -161,13 +166,51 @@ function addIngressRow() {
   ingressRules.value.push({
     hostname: '',
     path: '',
-    service: 'http://127.0.0.1:8080',
+    service: '',
     originRequest: { noTLSVerify: false },
   })
 }
 
 function removeIngressRow(idx: number) {
   ingressRules.value.splice(idx, 1)
+  probeResults.value = {}
+}
+
+function clearProbeResult(idx: number) {
+  if (probeResults.value[idx]) {
+    const next = { ...probeResults.value }
+    delete next[idx]
+    probeResults.value = next
+  }
+}
+
+async function testIngressService(idx: number) {
+  const rule = ingressRules.value[idx]
+  if (!rule || !rule.service?.trim()) {
+    notify('请先填写内网服务地址再测试', 'warn')
+    return
+  }
+  probingIdx.value = idx
+  try {
+    const res = await api.probeService(rule.service.trim(), Boolean(rule.originRequest?.noTLSVerify))
+    probeResults.value = {
+      ...probeResults.value,
+      [idx]: res,
+    }
+  } catch (err: any) {
+    probeResults.value = {
+      ...probeResults.value,
+      [idx]: {
+        reachable: false,
+        protocol: '',
+        target: rule.service,
+        latencyMs: 0,
+        message: err.message || '检测失败',
+      },
+    }
+  } finally {
+    probingIdx.value = null
+  }
 }
 
 async function saveIngress() {
@@ -471,25 +514,38 @@ function tunnelStatusBadge(status: string) {
               <label class="block text-[11px] text-slate-500 mb-1">公网域名 (Hostname)</label>
               <input
                 v-model="rule.hostname"
-                placeholder="app.example.com"
-                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                placeholder="例如: app.example.com"
+                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
             <div class="md:col-span-2">
               <label class="block text-[11px] text-slate-500 mb-1">路径 (可选)</label>
               <input
                 v-model="rule.path"
-                placeholder="/api"
-                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white focus:border-orange-500 focus:outline-none"
+                placeholder="例如: /api"
+                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
               />
             </div>
             <div class="md:col-span-4">
               <label class="block text-[11px] text-slate-500 mb-1">内网服务地址 (Service)</label>
-              <input
-                v-model="rule.service"
-                placeholder="http://127.0.0.1:8080"
-                class="w-full rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white focus:border-orange-500 focus:outline-none"
-              />
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="rule.service"
+                  @input="clearProbeResult(idx)"
+                  placeholder="例如: http://127.0.0.1:8080"
+                  class="flex-1 min-w-0 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white placeholder-slate-500 focus:border-orange-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  @click="testIngressService(idx)"
+                  :disabled="probingIdx === idx"
+                  title="检测该内网地址和端口是否可连通"
+                  class="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] text-slate-200 hover:border-sky-500/50 hover:text-sky-300 disabled:opacity-50 shrink-0 transition"
+                >
+                  <Activity class="h-3.5 w-3.5" :class="{ 'animate-pulse text-sky-400': probingIdx === idx }" />
+                  {{ probingIdx === idx ? '检测中' : '测通' }}
+                </button>
+              </div>
             </div>
             <div class="md:col-span-2 flex items-center justify-between md:justify-end gap-2 pt-4 md:pt-4">
               <label class="flex items-center gap-1 text-[11px] text-slate-400 cursor-pointer" title="跳过源站 HTTPS 证书校验">
@@ -500,7 +556,8 @@ function tunnelStatusBadge(status: string) {
                     rule.originRequest = {
                       ...rule.originRequest,
                       noTLSVerify: ($event.target as HTMLInputElement).checked,
-                    }
+                    };
+                    clearProbeResult(idx)
                   "
                   class="accent-orange-500"
                 />
@@ -513,6 +570,25 @@ function tunnelStatusBadge(status: string) {
               >
                 <Trash2 class="h-4 w-4" />
               </button>
+            </div>
+            <div
+              v-if="probeResults[idx]"
+              class="md:col-span-12 rounded-md px-2.5 py-1.5 text-xs border flex items-center justify-between gap-2"
+              :class="
+                probeResults[idx].reachable
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : probeResults[idx].tlsWarning
+                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+              "
+            >
+              <span>
+                {{ probeResults[idx].reachable ? '✓' : '✗' }}
+                {{ probeResults[idx].message }}
+              </span>
+              <span v-if="probeResults[idx].target" class="font-mono text-[11px] opacity-75">
+                {{ probeResults[idx].target }}
+              </span>
             </div>
           </div>
 

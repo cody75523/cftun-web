@@ -64,6 +64,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/system/overview", s.handleOverview)
 	s.mux.HandleFunc("GET /api/events/stream", s.handleSSE)
 	s.mux.HandleFunc("POST /api/health/check-now", s.handleHealthCheckNow)
+	s.mux.HandleFunc("POST /api/tools/probe-service", s.handleProbeService)
 
 	// Settings & Profiles
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)

@@ -95,6 +95,16 @@ export interface SyncResult {
   message: string
 }
 
+export interface ServiceProbeResult {
+  reachable: boolean
+  protocol: string
+  target: string
+  statusCode?: number
+  latencyMs: number
+  message: string
+  tlsWarning?: boolean
+}
+
 export interface Zone {
   id: string
   name: string
